@@ -7,11 +7,14 @@ text) do it. Either way every value is then checked against the text: a value th
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
 from app import gstin, llm
+
+log = logging.getLogger("docs")
 
 # key, label, kind, required
 FIELDS = [
@@ -236,14 +239,15 @@ def extract(text: str, use_ai: bool = True) -> Extraction:
     notes: list[str] = []
     empty = {k: {"value": None, "source": "none", "found": None, "evidence": None} for k in FIELD_KIND}
     if not text.strip():
-        return Extraction("other", "rules", empty, [], ["No text to read: fill in the fields by hand."])
+        return Extraction("other", "rules", empty, [], ["Nothing could be read from this document. Type the fields in from it."])
 
     if use_ai and llm.provider():
         try:
             doc_type, values, evidence, items = extract_ai(text)
             source, by = "ai", "ai"
         except Exception as e:
-            notes.append(f"The AI step failed ({llm.describe_error(e)}), so fixed rules read the fields instead.")
+            log.warning("extraction failed: %s", llm.describe_error(e))
+            notes.append("Automatic reading had a problem, so a simpler reader filled in the fields. Check them carefully.")
             use_ai = False
     if not (use_ai and llm.provider()):
         doc_type, by = classify_rules(text), "rules"
@@ -251,7 +255,7 @@ def extract(text: str, use_ai: bool = True) -> Extraction:
         evidence, source = {}, "rules"
     if doc_type != "invoice":
         values, evidence, items = {}, {}, []
-        notes.append(f"This looks like a {DOC_TYPES[doc_type].lower()}. Only invoices are read field by field for now; change the type to Invoice if that's wrong.")
+        notes.append(f"This looks like a {DOC_TYPES[doc_type].lower()}, not an invoice, so no fields were filled in. If it is an invoice, change the type and save.")
     for it in items:
         it["source"] = source
 

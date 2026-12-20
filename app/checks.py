@@ -13,12 +13,22 @@ from app.extract import FIELDS
 GST_RATES = [0, 0.25, 3, 5, 12, 18, 28]
 TOLERANCE = 1.0  # rupees: invoices round to the nearest rupee ("round off")
 LABEL = {k: lbl for k, lbl, *_ in FIELDS}
+# How each check reads when it fails or warns, as a short problem statement.
+PROBLEM = {
+    "required": "Required fields are missing", "grounded": "Some values aren't on the invoice",
+    "lines": "Line amounts don't add up", "subtotal": "Lines don't add up to the sub total",
+    "total": "Grand total doesn't add up", "gst_type": "Both CGST/SGST and IGST charged",
+    "cgst_sgst": "CGST and SGST are different", "rate": "Tax isn't a single GST rate",
+    "seller_gstin": "Seller GSTIN is invalid", "buyer_gstin": "Buyer GSTIN is invalid",
+    "place": "Tax type doesn't fit the states", "date_future": "Invoice date is in the future",
+    "due": "Due date is before the invoice date", "duplicate": "May be a duplicate",
+}
 # Which fields each check is about, so the form can point at them.
 RELATED = {
     "subtotal": ["subtotal"], "total": ["subtotal", "cgst", "sgst", "igst", "total"], "gst_type": ["cgst", "sgst", "igst"],
     "cgst_sgst": ["cgst", "sgst"], "rate": ["subtotal", "cgst", "sgst", "igst"], "seller_gstin": ["seller_gstin"],
     "buyer_gstin": ["buyer_gstin"], "place": ["seller_gstin", "buyer_gstin", "cgst", "sgst", "igst"],
-    "date_future": ["invoice_date"], "due": ["invoice_date", "due_date"], "duplicate": ["invoice_number"],
+    "grounded": [], "required": [], "date_future": ["invoice_date"], "due": ["invoice_date", "due_date"], "duplicate": ["invoice_number"],
 }
 
 
@@ -46,7 +56,8 @@ def run(fields: dict[str, dict], items: list[dict], today: date | None = None, d
     out: list[dict] = []
 
     def add(cid: str, title: str, status: str, detail: str) -> None:
-        out.append({"id": cid, "title": title, "status": status, "detail": detail, "fields": RELATED.get(cid, [])})
+        out.append({"id": cid, "title": title, "problem": PROBLEM.get(cid, title) if status != "pass" else None,
+                    "status": status, "detail": detail, "fields": RELATED.get(cid, [])})
 
     # 1. Required fields, and whether each AI/rule value was actually found in the document.
     missing = [LABEL[k] for k, _, _, req in FIELDS if req and v.get(k) in (None, "")]
@@ -60,10 +71,10 @@ def run(fields: dict[str, dict], items: list[dict], today: date | None = None, d
             parts.append(", ".join(not_found))
         if bad_items:
             parts.append(f"{bad_items} line item{'s' if bad_items > 1 else ''}")
-        add("grounded", "Every value appears in the document", "fail",
-            f"Not found in the document's text: {'; '.join(parts)}. The value may have been misread or invented, so compare it with the document.")
+        add("grounded", "Every value is on the document", "fail",
+            f"Not found on the document: {'; '.join(parts)}. It may have been misread. Compare with the document and correct it.")
     elif any(f.get("found") for f in fields.values()):
-        add("grounded", "Every value appears in the document", "pass", "Each value read from the document was found in its text.")
+        add("grounded", "Every value is on the document", "pass", "Every value filled in automatically was found on the document.")
 
     # 2. Line arithmetic.
     if items:

@@ -8,12 +8,14 @@
 from __future__ import annotations
 
 import io
+import logging
 from dataclasses import dataclass
 
 import pdfplumber
 
 from app import llm
 
+log = logging.getLogger("docs")
 MAX_BYTES = 10 * 1024 * 1024
 MAX_PAGES = 5
 
@@ -67,14 +69,13 @@ def read(raw: bytes) -> ReadResult:
             raise ReadProblem("The PDF could not be opened. It may be damaged or password-protected.") from None
         if len(text) >= 40:
             return ReadResult(text, "pdf-text", mime, pages)
-        note = "This PDF has no text layer (it is a scan)."
-    else:
-        note = "This is an image."
+    note = "Read from a scan or photo. Compare the amounts with the document before approving."
 
     if llm.provider() is None:
-        return ReadResult("", "none", mime, pages, note + " Reading scans and photos needs the AI key, so fill in the fields by hand.")
+        return ReadResult("", "none", mime, pages, "This is a scan or photo, and automatic reading of scans isn't switched on. Type the fields in from the document.")
     try:
         text = llm.call(OCR_SYSTEM, "Transcribe this document.", file=(raw, mime)).strip()
     except Exception as e:
-        return ReadResult("", "none", mime, pages, note + f" The AI could not read it ({llm.describe_error(e)}). Fill in the fields by hand.")
-    return ReadResult(text, "ai-ocr", mime, pages, note + " Its text was read by AI: compare the fields with the image.")
+        log.warning("transcription failed: %s", llm.describe_error(e))
+        return ReadResult("", "none", mime, pages, "This scan couldn't be read automatically. Type the fields in from the document.")
+    return ReadResult(text, "ai-ocr", mime, pages, note)

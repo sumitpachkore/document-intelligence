@@ -62,7 +62,7 @@ def test_reads_text_pdf_without_ai():
 
 def test_image_without_key_asks_for_manual_entry():
     r = reader.read(sample("invoice_scanned.png"))
-    assert r.source == "none" and r.text == "" and "needs the AI key" in r.note
+    assert r.source == "none" and r.text == "" and "Type the fields in" in r.note
 
 
 @pytest.mark.parametrize("raw,msg", [(b"", "empty"), (b"hello world", "Only PDF"), (b"PK\x03\x04xlsx", "Only PDF"),
@@ -96,7 +96,7 @@ def test_purchase_order_is_classified_and_not_extracted():
     e = extract.extract(text_of("purchase_order.pdf"), use_ai=False)
     assert e.doc_type == "purchase_order" and not e.items
     assert all(f["value"] is None for f in e.fields.values())
-    assert "purchase order" in e.notes[0]
+    assert "purchase order, not an invoice" in e.notes[0]
 
 
 @pytest.mark.parametrize("raw,iso", [("14/02/2025", "2025-02-14"), ("14-02-25", "2025-02-14"), ("14 Feb 2025", "2025-02-14"),
@@ -146,7 +146,7 @@ def test_ai_failure_falls_back_to_rules(monkeypatch):
     monkeypatch.setattr(llm, "call", boom)
     e = extract.extract(text_of("invoice_clean.pdf"))
     assert e.classified_by == "rules" and e.fields["total"]["value"] == 21776.9
-    assert "fixed rules read the fields instead" in e.notes[0]
+    assert "simpler reader filled in the fields" in e.notes[0]
 
 
 def test_ai_prompt_says_document_is_data():
@@ -205,7 +205,8 @@ def test_full_review_flow(client):
     assert d["summary"].startswith("Invoice VTT/2025/0058 from Vidarbha Tech Traders")
 
     r = client.post(f"/api/documents/{d['id']}/approve", headers=WS, json={})
-    assert r.status_code == 400 and "Some checks failed" in r.json()["detail"]
+    assert r.status_code == 400 and "Buyer GSTIN is invalid" in r.json()["detail"]
+    assert d["issues"] == ["Buyer GSTIN is invalid", "Due date is before the invoice date"]
 
     r = client.put(f"/api/documents/{d['id']}", headers=WS, json={"fields": {"buyer_gstin": "27AAJFG8817C1ZC", "due_date": "20/02/2025"}})
     d = r.json()
@@ -321,3 +322,41 @@ def test_csv_export_neutralises_formulas(client):
 def test_status_without_key(client):
     s = client.get("/api/status").json()
     assert s["ai"] is False and "invoice_clean.pdf" in s["samples"]
+
+
+def test_approve_all_ready(client):
+    for name in ("invoice_clean.pdf", "invoice_wrong_total.pdf", "purchase_order.pdf"):
+        client.post(f"/api/samples/{name}", headers=WS)
+    assert client.post("/api/documents/approve-ready", headers=WS).json() == {"approved": 1}
+    statuses = sorted(d["status"] for d in client.get("/api/documents", headers=WS).json())
+    assert statuses == ["approved", "needs_review", "not_invoice"]
+    other = {"X-Workspace": "someone_else_00002"}
+    assert client.post("/api/documents/approve-ready", headers=other).json() == {"approved": 0}
+
+
+def test_workspace_document_limit(client, monkeypatch):
+    monkeypatch.setattr(store, "MAX_PER_WORKSPACE", 1)
+    assert client.post("/api/samples/invoice_clean.pdf", headers=WS).status_code == 200
+    r = client.post("/api/samples/invoice_clean.pdf", headers=WS)
+    assert r.status_code == 400 and "Export and delete some first" in r.json()["detail"]
+
+
+def test_failed_checks_have_problem_labels():
+    c = run_checks("invoice_wrong_total.pdf")
+    assert c["total"]["problem"] == "Grand total doesn't add up" and c["total"]["fields"]
+    assert c["lines"]["problem"] is None
+
+
+def test_health_and_security_headers(client):
+    r = client.get("/api/health")
+    assert r.json() == {"ok": True}
+    page = client.get("/")
+    assert "default-src 'self'" in page.headers["content-security-policy"]
+    assert page.headers["x-content-type-options"] == "nosniff" and page.headers["referrer-policy"] == "no-referrer"
+    assert page.headers["cache-control"] == "no-cache"
+
+
+def test_search_data_in_list(client):
+    client.post("/api/samples/invoice_clean.pdf", headers=WS)
+    d = client.get("/api/documents", headers=WS).json()[0]
+    assert d["gstins"] == "27AADCD4821K1ZM 27ACKFS7734P1Z6" and d["invoice_date"] == "2025-02-14" and d["buyer"] == "Shivneri Retail LLP"

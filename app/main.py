@@ -36,13 +36,25 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Document Intelligence", docs_url="/api/docs", redoc_url=None, lifespan=lifespan)
+SHOW_API_DOCS = os.getenv("SHOW_API_DOCS", "1") != "0"
+app = FastAPI(title="Document Intelligence", docs_url="/api/docs" if SHOW_API_DOCS else None, redoc_url=None,
+              openapi_url="/openapi.json" if SHOW_API_DOCS else None, lifespan=lifespan)
+
+# The page only loads its own files; uploaded PDFs are shown in a same-origin frame.
+CSP = ("default-src 'self'; img-src 'self' data: blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; "
+       "form-action 'self'; frame-ancestors 'self'")
 
 
 @app.middleware("http")
 async def headers(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    if not request.url.path.startswith("/api/docs"):
+        response.headers["Content-Security-Policy"] = CSP
+    if request.url.scheme == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
     if request.url.path == "/" or request.url.path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-cache"
     return response
@@ -51,6 +63,9 @@ async def headers(request: Request, call_next):
 def _limited(ip: str) -> bool:
     """Reading a document can call the model twice, so uploads are limited per address."""
     now = time.monotonic()
+    if len(_hits) > 5000:  # forget addresses idle for a minute, so the table can't grow without end
+        for k in [k for k, v in _hits.items() if not v or now - v[-1] > 60]:
+            del _hits[k]
     q = _hits[ip]
     while q and now - q[0] > 60:
         q.popleft()
@@ -72,7 +87,7 @@ def _process(request: Request, ws: str, raw: bytes, name: str) -> dict:
         raise HTTPException(429, f"Up to {UPLOADS_PER_MINUTE} documents a minute. Wait a moment and try again.")
     try:
         return store.create(ws, raw, name)
-    except ReadProblem as e:
+    except (ReadProblem, store.LimitReached) as e:
         raise HTTPException(400, str(e)) from None
 
 
@@ -84,6 +99,16 @@ class UpdateIn(BaseModel):
 
 class ApproveIn(BaseModel):
     override: bool = False
+
+
+@app.get("/api/health")
+def health() -> dict:
+    return {"ok": True}
+
+
+@app.post("/api/documents/approve-ready")
+def approve_ready(x_workspace: str | None = Header(None)) -> dict:
+    return {"approved": store.approve_ready(_ws(x_workspace))}
 
 
 @app.get("/api/status")

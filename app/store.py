@@ -22,10 +22,11 @@ from app.extract import DOC_TYPES, FIELD_KIND, FIELDS, extract, ground, normalis
 from app.reader import read
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "data"
+DATA = Path(os.getenv("DATA_DIR") or ROOT / "data")
 FILES = DATA / "files"
 DB = DATA / "docs.db"
 TTL_HOURS = float(os.getenv("DOC_TTL_HOURS", "24"))
+MAX_PER_WORKSPACE = int(os.getenv("MAX_DOCS_PER_WORKSPACE", "200"))
 WORKSPACE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 DOC_ID = re.compile(r"^[A-Za-z0-9_-]{16}$")
 EXT = {"application/pdf": ".pdf", "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
@@ -33,6 +34,10 @@ JSON_COLS = ("fields", "items", "checks", "notes", "history")
 
 
 class NotFound(LookupError):
+    pass
+
+
+class LimitReached(ValueError):
     pass
 
 
@@ -128,7 +133,11 @@ def _public(doc: dict, full: bool = True) -> dict:
     d["seller"] = doc["fields"]["seller_name"]["value"]
     d["total"] = doc["fields"]["total"]["value"]
     d["invoice_number"] = doc["fields"]["invoice_number"]["value"]
+    d["invoice_date"] = doc["fields"]["invoice_date"]["value"]
+    d["buyer"] = doc["fields"]["buyer_name"]["value"]
     d["failed"] = sum(1 for c in doc["checks"] if c["status"] == "fail")
+    d["issues"] = [c.get("problem") or c["title"] for c in doc["checks"] if c["status"] == "fail"]
+    d["gstins"] = " ".join(filter(None, (doc["fields"]["seller_gstin"]["value"], doc["fields"]["buyer_gstin"]["value"])))
     if full:
         d.update({k: doc[k] for k in ("text", "read_note", "fields", "items", "checks", "notes", "history")})
         d["summary"] = summary(doc)
@@ -141,6 +150,10 @@ def _public(doc: dict, full: bool = True) -> dict:
 def create(ws: str, raw: bytes, filename: str) -> dict:
     check_workspace(ws)
     cleanup()
+    with _con() as con:
+        count = con.execute("SELECT COUNT(*) FROM documents WHERE workspace = ?", (ws,)).fetchone()[0]
+    if count >= MAX_PER_WORKSPACE:
+        raise LimitReached(f"You have {count} documents, the most this workspace keeps. Export and delete some first.")
     result = read(raw)  # raises ReadProblem for bad files
     ex = extract(result.text)
     doc_id = secrets.token_urlsafe(12)
@@ -155,7 +168,7 @@ def create(ws: str, raw: bytes, filename: str) -> dict:
             "status": _status(ex.doc_type, check_list), "doc_type": ex.doc_type, "classified_by": ex.classified_by,
             "text": result.text, "text_source": result.source, "read_note": result.note,
             "fields": ex.fields, "items": ex.items, "checks": check_list, "notes": ex.notes,
-            "history": [{"at": time.time(), "what": f"Uploaded and read ({'AI' if ex.classified_by == 'ai' else 'fixed rules'})."}],
+            "history": [{"at": time.time(), "what": "Uploaded and read."}],
             "approved_at": None, "approved_with_failures": 0,
         }
         cols = ", ".join(doc)
@@ -252,13 +265,28 @@ def approve(ws: str, doc_id: str, override: bool = False) -> dict:
         doc = _get(con, ws, doc_id)
         if doc["doc_type"] != "invoice":
             raise ValueError("Only invoices can be approved. Change the document type first if it is an invoice.")
-        failed = [c["title"] for c in doc["checks"] if c["status"] == "fail"]
+        failed = [c.get("problem") or c["title"] for c in doc["checks"] if c["status"] == "fail"]
         if failed and not override:
             raise ValueError("Some checks failed: " + "; ".join(failed) + ". Fix the fields, or approve anyway.")
         doc["status"], doc["approved_at"], doc["approved_with_failures"] = "approved", time.time(), int(bool(failed))
         doc["history"].append({"at": time.time(), "what": "Approved" + (f" despite {len(failed)} failed check{'s' if len(failed) > 1 else ''}." if failed else ".")})
         _save(con, doc)
         return _public(doc)
+
+
+def approve_ready(ws: str) -> int:
+    """Approve every invoice in the workspace whose checks all pass. Returns how many."""
+    check_workspace(ws)
+    now = time.time()
+    n = 0
+    with _con() as con:
+        for r in con.execute("SELECT * FROM documents WHERE workspace = ? AND status = 'ready'", (ws,)).fetchall():
+            doc = _row(r)
+            doc["status"], doc["approved_at"], doc["approved_with_failures"] = "approved", now, 0
+            doc["history"].append({"at": now, "what": "Approved (with all ready invoices)."})
+            _save(con, doc)
+            n += 1
+    return n
 
 
 def delete(ws: str, doc_id: str) -> None:

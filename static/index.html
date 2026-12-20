@@ -3,139 +3,230 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Document Intelligence · read, check and approve invoices</title>
+  <meta name="description" content="Upload GST invoices as PDFs, scans or photos. The fields are filled in and checked for you: totals, GST, GSTINs and dates.">
+  <meta name="theme-color" content="#1F5E4A">
+  <title>Document Intelligence: invoice checking for accountants</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <header class="top">
-    <div>
-      <h1>Document Intelligence</h1>
-      <p class="sub">Upload an invoice. The fields are read, checked with fixed rules, and anything doubtful waits for you.</p>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="bar">
+    <a class="brand" href="#/" aria-label="Document Intelligence, all invoices">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+        <rect x="5" y="3" width="22" height="26" rx="2.5" fill="#fff" stroke="currentColor" stroke-width="2"/>
+        <path d="M10 10h12M10 15h12M10 20h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        <circle cx="22.5" cy="22.5" r="6" fill="#1F5E4A"/>
+        <path d="m19.8 22.6 1.9 1.9 3.4-3.6" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>Document Intelligence</span>
+    </a>
+    <label class="search">
+      <span class="sr">Search invoices</span>
+      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <input id="search" type="search" placeholder="Search seller, invoice number or GSTIN" autocomplete="off">
+    </label>
+    <div class="bar-actions">
+      <a id="export" class="btn" href="#" aria-disabled="true">Export approved</a>
+      <label class="btn primary" for="file">Upload invoices</label>
+      <input id="file" class="sr" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp" multiple>
     </div>
-    <span id="ai-badge" class="badge">…</span>
   </header>
 
-  <main class="layout">
-    <aside class="side">
-      <section class="card">
-        <label id="drop" class="drop" for="file">
-          <input id="file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*" multiple>
-          <strong>Upload invoices</strong>
-          <span>PDF, PNG, JPG or WEBP · up to 10 MB · drop files here or click</span>
-        </label>
-        <p class="hint" id="privacy"></p>
-        <details class="samples">
-          <summary>Or try a made-up sample</summary>
-          <div id="sample-list" class="sample-list"></div>
-        </details>
-        <p id="upload-msg" class="msg" role="status" aria-live="polite"></p>
-      </section>
-
-      <section class="card">
-        <div class="queue-head">
-          <h2>Documents</h2>
-          <a id="export" class="btn small" href="#">Export approved (CSV)</a>
+  <main id="main" tabindex="-1">
+    <!-- All invoices -->
+    <section id="list-view" class="list-view" aria-labelledby="list-title">
+      <h1 id="list-title" class="sr">Invoices</h1>
+      <div class="list-head">
+        <div class="tabs" role="tablist" aria-label="Show invoices">
+          <button type="button" role="tab" data-tab="needs_review">Needs review <span class="count"></span></button>
+          <button type="button" role="tab" data-tab="ready">Ready to approve <span class="count"></span></button>
+          <button type="button" role="tab" data-tab="approved">Approved <span class="count"></span></button>
+          <button type="button" role="tab" data-tab="all">All <span class="count"></span></button>
         </div>
-        <div class="filters" role="group" aria-label="Show">
-          <button type="button" data-filter="all" class="chip on">All</button>
-          <button type="button" data-filter="needs_review" class="chip">Needs review</button>
-          <button type="button" data-filter="ready" class="chip">Ready</button>
-          <button type="button" data-filter="approved" class="chip">Approved</button>
-        </div>
-        <ul id="queue" class="queue"></ul>
-        <p id="queue-empty" class="empty">Nothing here yet. Upload an invoice or try a sample.</p>
-      </section>
-    </aside>
-
-    <section id="detail" class="detail" hidden>
-      <div class="detail-head">
-        <div>
-          <h2 id="d-name"></h2>
-          <p id="d-meta" class="hint"></p>
-        </div>
-        <span id="d-status" class="status"></span>
+        <button type="button" id="approve-ready" class="btn" hidden>Approve all ready</button>
       </div>
-      <p id="d-summary" class="summary"></p>
-      <ul id="d-notes" class="notes"></ul>
 
-      <div class="split">
-        <div class="viewer card">
-          <div class="viewer-tabs" role="tablist">
-            <button type="button" role="tab" data-view="file" class="tab on" aria-selected="true">Document</button>
-            <button type="button" role="tab" data-view="text" class="tab" aria-selected="false">Text that was read</button>
-          </div>
-          <div id="view-file" class="view"></div>
-          <pre id="view-text" class="view text" hidden></pre>
+      <div id="progress" class="progress" role="status" aria-live="polite" hidden>
+        <span class="spinner" aria-hidden="true"></span><span id="progress-text"></span>
+      </div>
+
+      <div id="sheet" class="sheet">
+        <table class="ledger" id="table">
+          <thead>
+            <tr>
+              <th scope="col">Seller</th>
+              <th scope="col">Invoice no.</th>
+              <th scope="col">Date</th>
+              <th scope="col" class="num">Amount</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <p id="filter-empty" class="filter-empty" hidden></p>
+      </div>
+
+      <div id="welcome" class="welcome" hidden>
+        <div class="welcome-intro">
+          <h2>Check invoices before they reach your books</h2>
+          <p>Upload this month's purchase invoices. Everything that adds up is ready to approve; anything that doesn't is set aside for you.</p>
         </div>
-
-        <div class="work">
-          <section class="card">
-            <h3>Checks</h3>
-            <ul id="checks" class="checks"></ul>
-          </section>
-
-          <form id="fields-form" class="card" autocomplete="off">
-            <div class="form-head">
-              <h3>Fields</h3>
-              <label class="type">Type
-                <select id="doc-type"></select>
-              </label>
-            </div>
-            <p class="legend">
-              <span class="src ai">AI</span> read by the model
-              <span class="src rules">Rules</span> read by fixed rules
-              <span class="src edited">You</span> entered by you
-              <span class="flag">Not in document</span> compare with the document
-            </p>
-            <div id="fields" class="fields"></div>
-
-            <h3 class="items-title">Line items</h3>
-            <div class="table-wrap">
-              <table class="items">
-                <thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th><th><span class="sr">Remove</span></th></tr></thead>
-                <tbody id="items"></tbody>
-              </table>
-            </div>
-            <button type="button" id="add-item" class="btn small ghost">+ Add line</button>
-
-            <div class="actions">
-              <span id="save-msg" class="msg" role="status" aria-live="polite"></span>
-              <button type="submit" id="save" class="btn">Save and re-check</button>
-              <button type="button" id="approve" class="btn primary">Approve</button>
-            </div>
-          </form>
-
-          <details class="card history">
-            <summary>History</summary>
-            <ul id="history"></ul>
-          </details>
-          <button type="button" id="delete" class="btn danger small">Delete this document</button>
+        <label class="drop" for="file">
+          <svg class="drop-art" viewBox="0 0 120 90" aria-hidden="true">
+            <rect x="22" y="8" width="64" height="78" rx="4" fill="#fff" stroke="#9FB5A7" stroke-width="2" transform="rotate(-6 54 47)"/>
+            <rect x="36" y="4" width="64" height="78" rx="4" fill="#fff" stroke="#1F5E4A" stroke-width="2"/>
+            <path d="M46 20h30M46 30h44M46 38h44M46 46h44" stroke="#C9D6CD" stroke-width="3" stroke-linecap="round"/>
+            <path d="M66 62h24M66 69h24" stroke="#1F5E4A" stroke-width="2"/>
+          </svg>
+          <h2>Drop invoices here</h2>
+          <p>PDF, scan or phone photo, up to 10 MB each. The invoice number, dates, GSTINs, tax and totals are filled in and checked for you.</p>
+          <span class="btn primary">Choose files</span>
+        </label>
+        <div class="welcome-side">
+          <h2>What gets checked</h2>
+          <ul class="checklist">
+            <li>Every amount and GSTIN is really on the invoice</li>
+            <li>Quantity × rate, line totals and the grand total add up</li>
+            <li>CGST and SGST, or IGST, at a real GST rate</li>
+            <li>GSTINs are valid and match the states</li>
+            <li>Dates make sense, and nothing is uploaded twice</li>
+          </ul>
+          <p>Invoices with a problem wait for you. Everything else is ready to approve in one click.</p>
+          <button type="button" id="try-samples" class="btn">Try with sample invoices</button>
         </div>
       </div>
     </section>
 
-    <section id="welcome" class="detail welcome">
-      <h2>How it works</h2>
-      <ol>
-        <li><strong>Read.</strong> PDFs with text are read directly. Scans and photos are read by the AI.</li>
-        <li><strong>Extract.</strong> The AI (or fixed rules, without a key) fills in invoice number, dates, seller, buyer, GSTINs, tax and totals.</li>
-        <li><strong>Check.</strong> Fixed rules check every value: is it really in the document, do the lines and totals add up, is the GST split right, are the GSTINs valid, do the dates make sense.</li>
-        <li><strong>Review.</strong> Anything that fails waits for you. Fix the field, the checks run again, then approve.</li>
-        <li><strong>Export.</strong> Approved invoices download as a CSV for your accounts software.</li>
-      </ol>
-      <p class="hint">The AI only proposes values. It never approves anything, and nothing it proposes is used without the checks.</p>
+    <!-- One invoice -->
+    <section id="doc-view" class="doc-view" hidden aria-labelledby="d-title">
+      <div class="doc-head">
+        <a href="#/" class="back">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4.5 7 10l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          All invoices
+        </a>
+        <div class="pager">
+          <span id="pager-text"></span>
+          <button type="button" id="prev" class="icon-btn" aria-label="Previous invoice"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4.5 7 10l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button type="button" id="next" class="icon-btn" aria-label="Next invoice"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7.5 4.5 5.5 5.5-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+      </div>
+
+      <div class="doc-grid">
+        <div class="paper">
+          <div class="paper-tools">
+            <span id="d-file" class="file-name"></span>
+            <button type="button" id="toggle-text" class="link-btn" aria-pressed="false">Show text read</button>
+          </div>
+          <div class="paper-view">
+            <div id="view-file" class="view-file"></div>
+            <pre id="view-text" class="view-text" hidden></pre>
+            <div id="stamp" class="stamp" hidden aria-hidden="true">
+              <span class="stamp-word">Approved</span>
+              <span id="stamp-date" class="stamp-date"></span>
+            </div>
+          </div>
+        </div>
+
+        <form id="form" class="check-sheet" autocomplete="off" novalidate>
+          <div class="sheet-title">
+            <div>
+              <h1 id="d-title"></h1>
+              <p id="d-summary" class="summary"></p>
+            </div>
+            <span id="d-status" class="status"></span>
+          </div>
+
+          <div id="d-notes"></div>
+          <div id="issues"></div>
+
+          <label class="type-row">Document type
+            <select id="doc-type"></select>
+          </label>
+
+          <div id="invoice-fields">
+            <fieldset class="group">
+              <legend>Invoice</legend>
+              <div class="grid three" data-fields="invoice_number invoice_date due_date"></div>
+            </fieldset>
+            <div class="grid two parties">
+              <fieldset class="group">
+                <legend>Seller</legend>
+                <div class="grid" data-fields="seller_name seller_gstin"></div>
+              </fieldset>
+              <fieldset class="group">
+                <legend>Buyer</legend>
+                <div class="grid" data-fields="buyer_name buyer_gstin"></div>
+              </fieldset>
+            </div>
+
+            <fieldset class="group">
+              <legend>Items</legend>
+              <div class="table-wrap">
+                <table class="items">
+                  <thead><tr><th scope="col">Description</th><th scope="col" class="num">Qty</th><th scope="col" class="num">Rate</th><th scope="col" class="num">Amount</th><th scope="col"><span class="sr">Remove</span></th></tr></thead>
+                  <tbody id="items"></tbody>
+                </table>
+              </div>
+              <button type="button" id="add-item" class="link-btn">Add a line</button>
+            </fieldset>
+
+            <fieldset class="group">
+              <legend>Amounts</legend>
+              <div class="amounts" data-fields="subtotal cgst sgst igst total"></div>
+            </fieldset>
+          </div>
+
+          <details class="activity">
+            <summary>Activity</summary>
+            <ol id="history"></ol>
+          </details>
+
+          <div class="actions">
+            <button type="button" id="delete" class="link-btn danger">Delete</button>
+            <span id="save-msg" class="save-msg" role="status" aria-live="polite"></span>
+            <button type="submit" id="save" class="btn" disabled>Save changes</button>
+            <button type="button" id="approve" class="btn primary">Approve</button>
+            <button type="button" id="next-after" class="btn primary" hidden>Next invoice</button>
+          </div>
+        </form>
+      </div>
     </section>
   </main>
 
-  <dialog id="confirm">
+  <footer class="foot">
+    <span id="ttl-note">Invoices are deleted automatically after 24 hours.</span>
+    <button type="button" id="privacy-open" class="link-btn">Privacy</button>
+  </footer>
+
+  <div id="drop-overlay" class="drop-overlay" hidden aria-hidden="true"><p>Drop to upload</p></div>
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+
+  <dialog id="confirm" aria-labelledby="confirm-title">
     <form method="dialog">
+      <h2 id="confirm-title"></h2>
       <p id="confirm-text"></p>
-      <div class="actions">
+      <div class="dialog-actions">
         <button value="cancel" class="btn">Cancel</button>
-        <button value="ok" id="confirm-ok" class="btn primary">OK</button>
+        <button value="ok" id="confirm-ok" class="btn primary"></button>
       </div>
     </form>
   </dialog>
+
+  <dialog id="privacy" aria-labelledby="privacy-title">
+    <form method="dialog">
+      <h2 id="privacy-title">What happens to your invoices</h2>
+      <ul class="privacy-list">
+        <li>Invoices are kept on this server only while you review them, and are deleted automatically after <span class="ttl">24 hours</span>. You can delete any of them sooner.</li>
+        <li id="privacy-ai">To fill in the fields, the invoice is sent to Google's Gemini service, which reads it and returns the values.</li>
+        <li>Only this browser can see the invoices you upload. If you clear this browser's data, the list starts empty.</li>
+        <li>Approved invoices are downloaded only when you choose Export approved.</li>
+      </ul>
+      <div class="dialog-actions"><button value="ok" class="btn primary">Close</button></div>
+    </form>
+  </dialog>
+
   <script src="/static/app.js"></script>
 </body>
 </html>
