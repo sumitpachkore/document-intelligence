@@ -1,5 +1,7 @@
 # Intelligent Document Processing
 
+[![tests](https://github.com/sumitpachkore/document-intelligence/actions/workflows/tests.yml/badge.svg)](https://github.com/sumitpachkore/document-intelligence/actions/workflows/tests.yml)
+
 Invoice checking for small-business accountants. Upload GST invoices as PDFs, scans or phone photos. The app fills in the
 fields, checks them with fixed rules, and sets aside anything that doesn't add up. Everything else can be approved in one click
 and exported to a CSV for the accounts software.
