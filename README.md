@@ -2,6 +2,10 @@
 
 [![tests](https://github.com/sumitpachkore/document-intelligence/actions/workflows/tests.yml/badge.svg)](https://github.com/sumitpachkore/document-intelligence/actions/workflows/tests.yml)
 
+[![Watch the 40-second demo](docs/demo.jpg)](https://black-signal-portfolio.vercel.app/work/document-intelligence-demo.mp4)
+
+**[Watch the 40-second demo](https://black-signal-portfolio.vercel.app/work/document-intelligence-demo.mp4)** (no sound, captions on screen). It reads five sample files, catches an invoice total that is ₹1,000 too high, and a person approves the one that passes. Waiting for the AI is sped up. [Case study](https://black-signal-portfolio.vercel.app/work/document-intelligence)
+
 Invoice checking for small-business accountants. Upload GST invoices as PDFs, scans or phone photos. The app fills in the
 fields, checks them with fixed rules, and sets aside anything that doesn't add up. Everything else can be approved in one click
 and exported to a CSV for the accounts software.
